@@ -36,6 +36,10 @@ TagManager:
   - QDSUIToggleThumbnail
   - TRACK
   - camera
+  - SaddleHint
+  - Wheel_BackHint
+  - Wheel_FrontHint
+  - HandleBar_Hint
   layers:
   - Default
   - TransparentFX
