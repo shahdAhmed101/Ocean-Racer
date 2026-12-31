@@ -85,6 +85,7 @@ public class PullAndCollectWithUI : MonoBehaviour
     {
         if (triggered) return;
         triggered = true;
+        SeaSounds.PlayGrab();
 
         if (grabbable != null)
             grabbable.enabled = false;
