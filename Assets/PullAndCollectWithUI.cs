@@ -28,7 +28,6 @@ public class PullAndCollectWithUI : MonoBehaviour
     private Grabbable grabbable;
     private Rigidbody rb;
     private bool triggered = false;
-    private int lastSelectingCount = 0;
 
     private static Canvas sharedCanvas;
     private static Image sharedImage;
@@ -49,17 +48,10 @@ public class PullAndCollectWithUI : MonoBehaviour
     {
         if (triggered) return;
 
-        if (grabbable != null)
+        if (grabbable != null && IsHandGrabbing())
         {
-            int currentCount = grabbable.SelectingPointsCount;
-            // Only count a new selection made while a grab button or pinch is held,
-            // so snap zones and overlapping colliders can't collect items by themselves
-            if (currentCount > lastSelectingCount && IsGrabPressed())
-            {
-                StartPull();
-                return;
-            }
-            lastSelectingCount = currentCount;
+            StartPull();
+            return;
         }
 
         if (collectKey != KeyCode.None && Input.GetKeyDown(collectKey))
@@ -72,9 +64,19 @@ public class PullAndCollectWithUI : MonoBehaviour
         }
     }
 
+    // True only for a real hand/controller grab, not for a snap zone holding the item
+    bool IsHandGrabbing()
+    {
+        foreach (var m in GetComponentsInChildren<MonoBehaviour>())
+            if (m is IInteractableView view && m.GetType().Name.Contains("Grab")
+                && view.State == InteractableState.Select)
+                return true;
+        return false;
+    }
+
+    // Fly to the player's view (the scene's targetAnchor sits on the floor of the camera rig)
     Transform GetAnchor()
     {
-        if (targetAnchor != null) return targetAnchor;
         if (Camera.main != null) return Camera.main.transform;
         return null;
     }
@@ -83,7 +85,6 @@ public class PullAndCollectWithUI : MonoBehaviour
     {
         if (triggered) return;
         triggered = true;
-        Debug.Log($"[Collect] {name} at {Time.timeSinceLevelLoad:F1}s");
 
         if (grabbable != null)
             grabbable.enabled = false;
@@ -99,61 +100,34 @@ public class PullAndCollectWithUI : MonoBehaviour
         StartCoroutine(PullRoutine());
     }
 
-    static bool IsGrabPressed()
-    {
-        if (OVRInput.Get(OVRInput.Button.PrimaryHandTrigger | OVRInput.Button.SecondaryHandTrigger
-                         | OVRInput.Button.PrimaryIndexTrigger | OVRInput.Button.SecondaryIndexTrigger)) return true;
-        return OVRInput.Get(OVRInput.Button.One, OVRInput.Controller.Hands); // hand-tracking pinch
-    }
-
-    // The hand closest to the item, or null if no hand/controller is being tracked
-    Transform NearestHand()
-    {
-        var rig = FindAnyObjectByType<OVRCameraRig>();
-        if (rig == null) return null;
-
-        Transform best = null;
-        float bestDistance = float.MaxValue;
-        foreach (var hand in new[] { rig.leftHandAnchor, rig.rightHandAnchor })
-        {
-            // An untracked hand stays exactly at the rig origin
-            if (hand == null || hand.localPosition == Vector3.zero) continue;
-            float d = Vector3.Distance(hand.position, transform.position);
-            if (d < bestDistance) { best = hand; bestDistance = d; }
-        }
-        return best;
-    }
-
     IEnumerator PullRoutine()
     {
         Vector3 startPos = transform.position;
+        Quaternion startRot = transform.rotation;
         Vector3 startScale = transform.localScale;
+        Vector3 endScale = startScale * endScaleMultiplier;
 
-        // Fly by the visible centre of the model, because its pivot can be far from the mesh
-        var rend = GetComponentInChildren<Renderer>();
-        Vector3 centerOffset = rend != null ? rend.bounds.center - startPos : Vector3.zero;
-
-        Transform hand = NearestHand();
-        float duration = 0.25f;
         float elapsed = 0f;
-        while (elapsed < duration)
+        while (elapsed < pullDuration)
         {
             elapsed += Time.deltaTime;
-            float t = Mathf.Clamp01(elapsed / duration);
+            float t = Mathf.Clamp01(elapsed / pullDuration);
             float eased = t * t * (3f - 2f * t);
-            float scale = Mathf.Lerp(1f, 0.5f, eased);
 
-            Transform cam = Camera.main != null ? Camera.main.transform : null;
-            Vector3 target = hand != null ? hand.position
-                : cam != null ? cam.position + cam.forward * 0.6f - cam.up * 0.2f
-                : startPos + centerOffset;
+            Transform anchor = GetAnchor();
+            if (anchor != null)
+            {
+                Vector3 endPos = anchor.position + anchor.forward * stopDistanceFromAnchor;
+                transform.position = Vector3.Lerp(startPos, endPos, eased);
+                transform.rotation = Quaternion.Slerp(startRot, anchor.rotation, eased);
+            }
 
-            transform.localScale = startScale * scale;
-            transform.position = Vector3.Lerp(startPos + centerOffset, target, eased) - centerOffset * scale;
+            transform.localScale = Vector3.Lerp(startScale, endScale, eased);
             yield return null;
         }
 
-        if (popupSprite != null) ShowSpriteForSeconds(popupSprite, imageSize, showDuration);
+        SpawnBubblesAt(transform.position);
+        ShowSpriteForSeconds(popupSprite, imageSize, showDuration);
 
         gameObject.SetActive(false);
     }
