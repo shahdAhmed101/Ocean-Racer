@@ -5,6 +5,10 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+using XR = UnityEngine.XR;
 
 // Start menu, story messages, scene switching and player placement/bounds. Creates itself on play.
 // Continue: A button / right trigger in VR, or Space / Enter / mouse click.
@@ -17,7 +21,9 @@ public class GameFlow : MonoBehaviour
     static bool menuShown;
 
     GameObject panel;
-    TMP_Text body, hint, hud;
+    TMP_Text title, body, hint, hud;
+    GameObject hudPill;
+    bool xrWasDown = true;
     Transform rig;
     Bounds area;
     bool hasArea, lockHeight;
@@ -45,7 +51,7 @@ public class GameFlow : MonoBehaviour
         StopAllCoroutines();
         Time.timeScale = 1f;
         panel.SetActive(false);
-        hud.text = "";
+        SetHud("");
         rig = null;
         hasArea = lockHeight = false;
         StartCoroutine(RunScene());
@@ -78,11 +84,11 @@ public class GameFlow : MonoBehaviour
         while (found < total)
         {
             found = c.collectibles.Count(i => i == null || !i.activeInHierarchy);
-            hud.text = $"Parts collected: {found} / {total}";
+            SetHud($"Parts collected  {found} / {total}");
             yield return null;
         }
         yield return new WaitForSeconds(1.5f);
-        hud.text = "";
+        SetHud("");
         yield return Say("Sage: Wonderful! You collected all the parts. The reef is cleaner already.\n\nI will take you to your cave now.");
         SceneManager.LoadScene(Cave);
     }
@@ -97,11 +103,11 @@ public class GameFlow : MonoBehaviour
         while (done < parts.Length)
         {
             done = parts.Count(p => p.IsSnapped);
-            hud.text = $"Vespa parts fitted: {done} / {parts.Length}";
+            SetHud($"Vespa parts fitted  {done} / {parts.Length}");
             yield return null;
         }
         yield return new WaitForSeconds(1.5f);
-        hud.text = "";
+        SetHud("");
         yield return Say("Sage: Your Vespa is ready! Time for your first race.");
         SceneManager.LoadScene(Race);
     }
@@ -191,22 +197,73 @@ public class GameFlow : MonoBehaviour
 
     // ---------- UI ----------
 
-    IEnumerator Say(string message, string action = "continue")
+    const float AutoContinue = 15f; // never leave the player stuck if input is not detected
+
+    static readonly Color Navy = new Color(0.03f, 0.13f, 0.22f, 0.96f);
+    static readonly Color Aqua = new Color(0.25f, 0.85f, 0.9f);
+    static readonly Color Sand = new Color(1f, 0.82f, 0.52f);
+
+    IEnumerator Say(string message, string action = "Continue")
     {
+        bool menu = action == "start";
+        if (message.StartsWith("Sage: ")) { title.text = "SAGE THE TURTLE"; message = message.Substring(6); }
+        else title.text = menu ? "OCEAN RACER" : "";
+        title.fontSize = menu ? 84 : 36;
+        if (menu) message = "Dive deep, gather waste,\nbuild your dream.";
         body.text = message;
-        hint.text = $"Press A / Space to {action}";
         panel.SetActive(true);
         Time.timeScale = 0f;
-        yield return new WaitForSecondsRealtime(0.6f); // avoid skipping by accident
-        while (!Pressed()) yield return null;
+        xrWasDown = true;
+
+        float t = 0f;
+        while (true)
+        {
+            yield return null;
+            t += Time.unscaledDeltaTime;
+            bool pressed = Pressed();
+            if (t < 0.6f) continue; // avoid skipping by accident
+            if (pressed || t >= AutoContinue) break;
+            string verb = menu ? "START" : "CONTINUE";
+            hint.text = $"{verb}  ({Mathf.CeilToInt(AutoContinue - t)})";
+        }
+
         panel.SetActive(false);
         Time.timeScale = 1f;
         yield return null;
     }
 
-    static bool Pressed() =>
-        Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return) || Input.GetMouseButtonDown(0)
-        || OVRInput.GetDown(OVRInput.Button.One) || OVRInput.GetDown(OVRInput.Button.SecondaryIndexTrigger);
+    bool Pressed()
+    {
+        bool down = false;
+#if ENABLE_INPUT_SYSTEM
+        var k = Keyboard.current;
+        var m = Mouse.current;
+        if (k != null) down |= k.spaceKey.wasPressedThisFrame || k.enterKey.wasPressedThisFrame;
+        if (m != null) down |= m.leftButton.wasPressedThisFrame;
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        down |= Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return) || Input.GetMouseButtonDown(0);
+#endif
+        // VR controllers: A or trigger on either hand
+        bool xr = XrDown(XR.XRNode.RightHand) || XrDown(XR.XRNode.LeftHand);
+        down |= xr && !xrWasDown;
+        xrWasDown = xr;
+        return down;
+    }
+
+    static bool XrDown(XR.XRNode node)
+    {
+        var d = XR.InputDevices.GetDeviceAtXRNode(node);
+        if (!d.isValid) return false;
+        return (d.TryGetFeatureValue(XR.CommonUsages.primaryButton, out bool a) && a)
+            || (d.TryGetFeatureValue(XR.CommonUsages.triggerButton, out bool tr) && tr);
+    }
+
+    void SetHud(string text)
+    {
+        hud.text = text;
+        hudPill.SetActive(text.Length > 0);
+    }
 
     void BuildUI()
     {
@@ -217,15 +274,55 @@ public class GameFlow : MonoBehaviour
         ((RectTransform)canvas.transform).sizeDelta = new Vector2(1000, 700);
         canvas.transform.localScale = Vector3.one * 0.001f;
 
-        panel = new GameObject("Panel", typeof(Image));
-        panel.transform.SetParent(canvas.transform, false);
-        panel.GetComponent<Image>().color = new Color(0.02f, 0.15f, 0.25f, 0.92f);
-        ((RectTransform)panel.transform).sizeDelta = new Vector2(900, 480);
+        var round = Rounded(40);
+        panel = Box(canvas.transform, round, Aqua, Vector2.zero, new Vector2(868, 528)).gameObject;
+        var card = Box(panel.transform, round, Navy, Vector2.zero, new Vector2(860, 520));
+        title = Label(card, new Vector2(0, 180), new Vector2(780, 110), 36, Sand);
+        title.fontStyle = FontStyles.Bold;
+        Box(card, round, Aqua, new Vector2(0, 112), new Vector2(120, 6));
+        body = Label(card, new Vector2(0, -15), new Vector2(740, 220), 42, Color.white);
+        body.enableAutoSizing = true;
+        body.fontSizeMin = 28;
+        body.fontSizeMax = 42;
+        var button = Box(card, round, Aqua, new Vector2(0, -180), new Vector2(380, 90));
+        hint = Label(button, Vector2.zero, new Vector2(360, 80), 34, Navy);
+        hint.fontStyle = FontStyles.Bold;
+        Label(card, new Vector2(0, -242), new Vector2(780, 30), 22, Aqua).text = "A / trigger  •  Space / Enter / click";
 
-        body = Label(panel.transform, new Vector2(0, 40), new Vector2(820, 340), 44, Color.white);
-        hint = Label(panel.transform, new Vector2(0, -190), new Vector2(820, 60), 32, new Color(0.4f, 0.95f, 1f));
-        hud = Label(canvas.transform, new Vector2(0, 310), new Vector2(900, 60), 40, Color.white);
+        hudPill = Box(canvas.transform, round, Navy, new Vector2(0, 310), new Vector2(560, 80)).gameObject;
+        hud = Label(hudPill.transform, Vector2.zero, new Vector2(540, 70), 34, Color.white);
+        hudPill.SetActive(false);
         panel.SetActive(false);
+    }
+
+    static Transform Box(Transform parent, Sprite sprite, Color color, Vector2 pos, Vector2 size)
+    {
+        var img = new GameObject("Box", typeof(Image)).GetComponent<Image>();
+        img.transform.SetParent(parent, false);
+        img.sprite = sprite;
+        img.type = Image.Type.Sliced;
+        img.color = color;
+        img.rectTransform.anchoredPosition = pos;
+        img.rectTransform.sizeDelta = size;
+        return img.transform;
+    }
+
+    // White rounded rectangle generated in code, so no image files are needed
+    static Sprite Rounded(int r)
+    {
+        int n = r * 2 + 2;
+        var tex = new Texture2D(n, n) { wrapMode = TextureWrapMode.Clamp };
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float dx = Mathf.Max(r - x - 0.5f, x + 0.5f - (n - r), 0f);
+                float dy = Mathf.Max(r - y - 0.5f, y + 0.5f - (n - r), 0f);
+                float a = Mathf.Clamp01(r - Mathf.Sqrt(dx * dx + dy * dy) + 0.5f);
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+        tex.Apply();
+        return Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 100f, 0,
+                             SpriteMeshType.FullRect, new Vector4(r, r, r, r));
     }
 
     static TMP_Text Label(Transform parent, Vector2 pos, Vector2 size, float fontSize, Color color)
