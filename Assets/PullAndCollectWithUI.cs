@@ -74,9 +74,9 @@ public class PullAndCollectWithUI : MonoBehaviour
         return false;
     }
 
-    // Fly to the player's view (the scene's targetAnchor sits on the floor of the camera rig)
     Transform GetAnchor()
     {
+        if (targetAnchor != null) return targetAnchor;
         if (Camera.main != null) return Camera.main.transform;
         return null;
     }
