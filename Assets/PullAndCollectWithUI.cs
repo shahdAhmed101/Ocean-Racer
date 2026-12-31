@@ -52,8 +52,9 @@ public class PullAndCollectWithUI : MonoBehaviour
         if (grabbable != null)
         {
             int currentCount = grabbable.SelectingPointsCount;
-            // Ignore selections made while the scene is loading (e.g. by a snap zone), so nothing is collected by itself
-            if (currentCount > 0 && lastSelectingCount == 0 && Time.timeSinceLevelLoad > 2f)
+            // Only count a new selection made while a grab button or pinch is held,
+            // so snap zones and overlapping colliders can't collect items by themselves
+            if (currentCount > lastSelectingCount && IsGrabPressed())
             {
                 StartPull();
                 return;
@@ -98,6 +99,13 @@ public class PullAndCollectWithUI : MonoBehaviour
         StartCoroutine(PullRoutine());
     }
 
+    static bool IsGrabPressed()
+    {
+        if (OVRInput.Get(OVRInput.Button.PrimaryHandTrigger | OVRInput.Button.SecondaryHandTrigger
+                         | OVRInput.Button.PrimaryIndexTrigger | OVRInput.Button.SecondaryIndexTrigger)) return true;
+        return OVRInput.Get(OVRInput.Button.One, OVRInput.Controller.Hands); // hand-tracking pinch
+    }
+
     // The hand closest to the item, or null if no hand/controller is being tracked
     Transform NearestHand()
     {
@@ -126,14 +134,14 @@ public class PullAndCollectWithUI : MonoBehaviour
         Vector3 centerOffset = rend != null ? rend.bounds.center - startPos : Vector3.zero;
 
         Transform hand = NearestHand();
-        float duration = Mathf.Max(pullDuration, 0.7f);
+        float duration = 0.25f;
         float elapsed = 0f;
         while (elapsed < duration)
         {
             elapsed += Time.deltaTime;
             float t = Mathf.Clamp01(elapsed / duration);
             float eased = t * t * (3f - 2f * t);
-            float scale = Mathf.Lerp(1f, endScaleMultiplier, eased);
+            float scale = Mathf.Lerp(1f, 0.5f, eased);
 
             Transform cam = Camera.main != null ? Camera.main.transform : null;
             Vector3 target = hand != null ? hand.position
@@ -145,8 +153,7 @@ public class PullAndCollectWithUI : MonoBehaviour
             yield return null;
         }
 
-        SpawnBubblesAt(transform.position);
-        ShowSpriteForSeconds(popupSprite, imageSize, showDuration);
+        if (popupSprite != null) ShowSpriteForSeconds(popupSprite, imageSize, showDuration);
 
         gameObject.SetActive(false);
     }
