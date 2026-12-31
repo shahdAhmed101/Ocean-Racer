@@ -196,7 +196,9 @@ public class UnderwaterSwimController : MonoBehaviour
         CacheEnvironmentDefaults();
 
         float checkY = referenceTransform != null ? referenceTransform.position.y : transform.position.y;
-        bool isUnderwater = checkY < waterSurfaceY;
+        // Small margin so the view does not flicker when the head bobs at the water line
+        float surface = waterSurfaceY + (lastUnderwaterState ? 0.2f : -0.2f);
+        bool isUnderwater = checkY < surface;
 
         if (!force && hasAtmosphereState && isUnderwater == lastUnderwaterState)
         {
