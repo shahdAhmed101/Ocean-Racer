@@ -55,7 +55,7 @@ public class GameFlow : MonoBehaviour
 
     static bool AllSnapped()
     {
-        var parts = FindObjectsByType<SnapToGhost>(FindObjectsInactive.Exclude);
+        var parts = FindObjectsByType<SnapToGhost>(FindObjectsSortMode.None);
         return parts.Length > 0 && parts.All(p => p.IsSnapped);
     }
 
