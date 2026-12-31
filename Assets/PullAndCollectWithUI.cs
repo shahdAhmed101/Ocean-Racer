@@ -52,7 +52,8 @@ public class PullAndCollectWithUI : MonoBehaviour
         if (grabbable != null)
         {
             int currentCount = grabbable.SelectingPointsCount;
-            if (currentCount > 0 && lastSelectingCount == 0)
+            // Ignore selections made while the scene is loading (e.g. by a snap zone), so nothing is collected by itself
+            if (currentCount > 0 && lastSelectingCount == 0 && Time.timeSinceLevelLoad > 2f)
             {
                 StartPull();
                 return;
@@ -81,6 +82,7 @@ public class PullAndCollectWithUI : MonoBehaviour
     {
         if (triggered) return;
         triggered = true;
+        Debug.Log($"[Collect] {name} at {Time.timeSinceLevelLoad:F1}s");
 
         if (grabbable != null)
             grabbable.enabled = false;
