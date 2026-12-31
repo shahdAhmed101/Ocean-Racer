@@ -98,29 +98,50 @@ public class PullAndCollectWithUI : MonoBehaviour
         StartCoroutine(PullRoutine());
     }
 
+    // The hand closest to the item, or null if no hand/controller is being tracked
+    Transform NearestHand()
+    {
+        var rig = FindAnyObjectByType<OVRCameraRig>();
+        if (rig == null) return null;
+
+        Transform best = null;
+        float bestDistance = float.MaxValue;
+        foreach (var hand in new[] { rig.leftHandAnchor, rig.rightHandAnchor })
+        {
+            // An untracked hand stays exactly at the rig origin
+            if (hand == null || hand.localPosition == Vector3.zero) continue;
+            float d = Vector3.Distance(hand.position, transform.position);
+            if (d < bestDistance) { best = hand; bestDistance = d; }
+        }
+        return best;
+    }
+
     IEnumerator PullRoutine()
     {
         Vector3 startPos = transform.position;
-        Quaternion startRot = transform.rotation;
         Vector3 startScale = transform.localScale;
-        Vector3 endScale = startScale * endScaleMultiplier;
 
+        // Fly by the visible centre of the model, because its pivot can be far from the mesh
+        var rend = GetComponentInChildren<Renderer>();
+        Vector3 centerOffset = rend != null ? rend.bounds.center - startPos : Vector3.zero;
+
+        Transform hand = NearestHand();
+        float duration = Mathf.Max(pullDuration, 0.7f);
         float elapsed = 0f;
-        while (elapsed < pullDuration)
+        while (elapsed < duration)
         {
             elapsed += Time.deltaTime;
-            float t = Mathf.Clamp01(elapsed / pullDuration);
+            float t = Mathf.Clamp01(elapsed / duration);
             float eased = t * t * (3f - 2f * t);
+            float scale = Mathf.Lerp(1f, endScaleMultiplier, eased);
 
-            Transform anchor = GetAnchor();
-            if (anchor != null)
-            {
-                Vector3 endPos = anchor.position + anchor.forward * stopDistanceFromAnchor;
-                transform.position = Vector3.Lerp(startPos, endPos, eased);
-                transform.rotation = Quaternion.Slerp(startRot, anchor.rotation, eased);
-            }
+            Transform cam = Camera.main != null ? Camera.main.transform : null;
+            Vector3 target = hand != null ? hand.position
+                : cam != null ? cam.position + cam.forward * 0.6f - cam.up * 0.2f
+                : startPos + centerOffset;
 
-            transform.localScale = Vector3.Lerp(startScale, endScale, eased);
+            transform.localScale = startScale * scale;
+            transform.position = Vector3.Lerp(startPos + centerOffset, target, eased) - centerOffset * scale;
             yield return null;
         }
 
